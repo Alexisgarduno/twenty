@@ -1,0 +1,181 @@
+{
+  "id": "FixYaSolicitud01",
+  "name": "FixYa - Nueva solicitud de servicio",
+  "active": false,
+  "settings": { "executionOrder": "v1", "timezone": "America/Mexico_City" },
+  "nodes": [
+    {
+      "id": "a1",
+      "name": "Nueva solicitud",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [0, 300],
+      "webhookId": "fixya-solicitud",
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "fixya/solicitud",
+        "responseMode": "responseNode",
+        "options": {}
+      }
+    },
+    {
+      "id": "a2",
+      "name": "Validar y asignar técnico",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [240, 300],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Reemplaza esta lista por una consulta a tu base de datos (Supabase, Postgres, etc.)\nconst TECNICOS = [\n  { id: 'T01', nombre: 'Carlos Ramírez', telefono: '5511111111', especialidades: ['plomeria', 'electrodomesticos'], zonas: ['cdmx-norte', 'cdmx-centro'], disponible: true, calificacion: 4.8 },\n  { id: 'T02', nombre: 'Ana López', telefono: '5522222222', especialidades: ['electricidad'], zonas: ['cdmx-centro', 'cdmx-sur'], disponible: true, calificacion: 4.9 },\n  { id: 'T03', nombre: 'Luis Hernández', telefono: '5533333333', especialidades: ['cerrajeria', 'plomeria'], zonas: ['cdmx-sur'], disponible: true, calificacion: 4.6 },\n  { id: 'T04', nombre: 'María Torres', telefono: '5544444444', especialidades: ['aire_acondicionado', 'electricidad'], zonas: ['cdmx-norte'], disponible: false, calificacion: 4.7 },\n];\nconst SERVICIOS = ['plomeria', 'electricidad', 'cerrajeria', 'aire_acondicionado', 'electrodomesticos'];\nconst PALABRAS_URGENTES = ['fuga', 'inunda', 'sin luz', 'corto', 'chispa', 'gas', 'encerrado', 'urgente'];\n\nconst body = $input.first().json.body ?? {};\nconst errores = [];\n\nfor (const campo of ['nombre', 'telefono', 'servicio', 'zona', 'descripcion']) {\n  if (!body[campo] || String(body[campo]).trim() === '') errores.push(`Falta el campo \"${campo}\"`);\n}\nconst telefono = String(body.telefono ?? '').replace(/\\D/g, '');\nif (body.telefono && !/^\\d{10}$/.test(telefono)) errores.push('El teléfono debe tener 10 dígitos');\nif (body.servicio && !SERVICIOS.includes(body.servicio)) errores.push(`Servicio no válido. Opciones: ${SERVICIOS.join(', ')}`);\n\nif (errores.length > 0) {\n  return [{ json: { estado: 'invalida', errores } }];\n}\n\nconst descripcion = String(body.descripcion).toLowerCase();\nconst prioridad = body.urgente === true || PALABRAS_URGENTES.some((palabra) => descripcion.includes(palabra)) ? 'alta' : 'normal';\nconst folio = 'FX-' + Date.now().toString(36).toUpperCase();\n\nconst candidatos = TECNICOS\n  .filter((tecnico) => tecnico.disponible && tecnico.especialidades.includes(body.servicio) && tecnico.zonas.includes(body.zona))\n  .sort((a, b) => b.calificacion - a.calificacion);\n\nconst solicitud = {\n  folio,\n  prioridad,\n  creadaEn: new Date().toISOString(),\n  cliente: { nombre: body.nombre, telefono },\n  servicio: body.servicio,\n  zona: body.zona,\n  descripcion: body.descripcion,\n};\n\nif (candidatos.length === 0) {\n  return [{ json: { estado: 'sin_tecnico', ...solicitud } }];\n}\n\nconst tecnico = candidatos[0];\nreturn [{ json: { estado: 'asignada', ...solicitud, tecnico: { id: tecnico.id, nombre: tecnico.nombre, telefono: tecnico.telefono, calificacion: tecnico.calificacion } } }];\n"
+      }
+    },
+    {
+      "id": "a3",
+      "name": "¿Resultado?",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [480, 300],
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "renameOutput": true,
+              "outputKey": "Inválida",
+              "conditions": {
+                "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict", "version": 2 },
+                "combinator": "and",
+                "conditions": [
+                  { "id": "c1", "leftValue": "={{ $json.estado }}", "rightValue": "invalida", "operator": { "type": "string", "operation": "equals" } }
+                ]
+              }
+            },
+            {
+              "renameOutput": true,
+              "outputKey": "Asignada",
+              "conditions": {
+                "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict", "version": 2 },
+                "combinator": "and",
+                "conditions": [
+                  { "id": "c2", "leftValue": "={{ $json.estado }}", "rightValue": "asignada", "operator": { "type": "string", "operation": "equals" } }
+                ]
+              }
+            },
+            {
+              "renameOutput": true,
+              "outputKey": "Sin técnico",
+              "conditions": {
+                "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict", "version": 2 },
+                "combinator": "and",
+                "conditions": [
+                  { "id": "c3", "leftValue": "={{ $json.estado }}", "rightValue": "sin_tecnico", "operator": { "type": "string", "operation": "equals" } }
+                ]
+              }
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "a4",
+      "name": "Responder 400 (datos inválidos)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [760, 100],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: false, errores: $json.errores }) }}",
+        "options": { "responseCode": 400 }
+      }
+    },
+    {
+      "id": "a5",
+      "name": "Avisar al técnico (WhatsApp)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [760, 300],
+      "disabled": true,
+      "notes": "Actívalo cuando tengas WhatsApp Cloud API: cambia PHONE_NUMBER_ID y agrega una credencial Bearer con tu token.",
+      "parameters": {
+        "method": "POST",
+        "url": "https://graph.facebook.com/v21.0/PHONE_NUMBER_ID/messages",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ messaging_product: 'whatsapp', to: '52' + $json.tecnico.telefono, type: 'text', text: { body: `Nuevo servicio ${$json.folio} (${$json.prioridad}): ${$json.servicio} en ${$json.zona}. ${$json.descripcion}` } }) }}",
+        "options": {}
+      }
+    },
+    {
+      "id": "a6",
+      "name": "Confirmar al cliente (WhatsApp)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1000, 300],
+      "disabled": true,
+      "notes": "Mismo setup que el nodo anterior.",
+      "parameters": {
+        "method": "POST",
+        "url": "https://graph.facebook.com/v21.0/PHONE_NUMBER_ID/messages",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ messaging_product: 'whatsapp', to: '52' + $('Validar y asignar técnico').item.json.cliente.telefono, type: 'text', text: { body: `Hola ${$('Validar y asignar técnico').item.json.cliente.nombre}, recibimos tu solicitud ${$('Validar y asignar técnico').item.json.folio}. Tu técnico es ${$('Validar y asignar técnico').item.json.tecnico.nombre}.` } }) }}",
+        "options": {}
+      }
+    },
+    {
+      "id": "a7",
+      "name": "Responder 201 (asignada)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1240, 300],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: true, estado: 'asignada', folio: $('Validar y asignar técnico').item.json.folio, prioridad: $('Validar y asignar técnico').item.json.prioridad, tecnico: { nombre: $('Validar y asignar técnico').item.json.tecnico.nombre, calificacion: $('Validar y asignar técnico').item.json.tecnico.calificacion } }) }}",
+        "options": { "responseCode": 201 }
+      }
+    },
+    {
+      "id": "a8",
+      "name": "Escalar al equipo (Telegram)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [760, 500],
+      "disabled": true,
+      "notes": "Actívalo poniendo el token de tu bot y el chat_id de tu equipo.",
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.telegram.org/botTU_TOKEN/sendMessage",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ chat_id: 'TU_CHAT_ID', text: `Sin técnico disponible para ${$json.folio} (${$json.prioridad}): ${$json.servicio} en ${$json.zona}. Cliente: ${$json.cliente.nombre} ${$json.cliente.telefono}` }) }}",
+        "options": {}
+      }
+    },
+    {
+      "id": "a9",
+      "name": "Responder 202 (en revisión)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1000, 500],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: true, estado: 'en_revision', folio: $('Validar y asignar técnico').item.json.folio, mensaje: 'Estamos buscando un técnico disponible, te contactaremos en breve.' }) }}",
+        "options": { "responseCode": 202 }
+      }
+    }
+  ],
+  "connections": {
+    "Nueva solicitud": { "main": [[{ "node": "Validar y asignar técnico", "type": "main", "index": 0 }]] },
+    "Validar y asignar técnico": { "main": [[{ "node": "¿Resultado?", "type": "main", "index": 0 }]] },
+    "¿Resultado?": {
+      "main": [
+        [{ "node": "Responder 400 (datos inválidos)", "type": "main", "index": 0 }],
+        [{ "node": "Avisar al técnico (WhatsApp)", "type": "main", "index": 0 }],
+        [{ "node": "Escalar al equipo (Telegram)", "type": "main", "index": 0 }]
+      ]
+    },
+    "Avisar al técnico (WhatsApp)": { "main": [[{ "node": "Confirmar al cliente (WhatsApp)", "type": "main", "index": 0 }]] },
+    "Confirmar al cliente (WhatsApp)": { "main": [[{ "node": "Responder 201 (asignada)", "type": "main", "index": 0 }]] },
+    "Escalar al equipo (Telegram)": { "main": [[{ "node": "Responder 202 (en revisión)", "type": "main", "index": 0 }]] }
+  }
+}
